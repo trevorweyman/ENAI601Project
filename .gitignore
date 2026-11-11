@@ -1,0 +1,6 @@
+# Dataset 
+EchoNet-Dynamic/
+
+# Python caches
+__pycache__/
+*.pyc
