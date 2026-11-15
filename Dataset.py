@@ -58,13 +58,3 @@ class EchoNetDataset(Dataset):
             "traced_frames": traced_frames,
             "tracings": tracings,
         }
-
-training_set = EchoNetDataset("EchoNet-Dynamic", "TRAIN")
-testing_set = EchoNetDataset("EchoNet-Dynamic", "TEST")
-validation_set = EchoNetDataset("EchoNet-Dynamic", "VAL")
-
-
-#Test Print
-print(training_set[0])
-#Test Tracing
-Visualizations.plot_tracings(training_set[0])
