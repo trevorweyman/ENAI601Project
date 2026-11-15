@@ -41,7 +41,6 @@ def plot_tracings(sample):
 
         #Clean up figure, add title and legend
         ax.set_aspect("equal")
-        ax.set_title(f"File: {sample['filename']}  Frame:{f}")
         ax.legend(fontsize=7, loc="lower right")
 
     #Finalize and display
