@@ -8,6 +8,49 @@ from pathlib import Path
 
 import Visualizations
 
+
+def calculate_volume_proxy(tracing, K=20):
+    """
+    Calculate a geometric LV volume proxy from an EchoNet tracing.
+
+    tracing:
+        Shape (21, 4)
+        Row 0: LV major axis
+        Rows 1-20: LV diameters
+
+    Returns:
+        Approximate volume in pixel-cubed units.
+    """
+
+    tracing = np.asarray(tracing, dtype=np.float32)
+
+    if tracing.shape != (21, 4):
+        raise ValueError(
+            f"Expected tracing shape (21, 4), got {tracing.shape}"
+        )
+
+    # Calculate major axis length
+    major_axis = tracing[0]
+
+    L = np.sqrt(
+        (major_axis[2] - major_axis[0]) ** 2
+        + (major_axis[3] - major_axis[1]) ** 2
+    )
+
+    # Calculate the 20 diameter lengths
+    diameters = tracing[1:]
+
+    d = np.sqrt(
+        (diameters[:, 2] - diameters[:, 0]) ** 2
+        + (diameters[:, 3] - diameters[:, 1]) ** 2
+    )
+
+    # Method of discs
+    volume = (np.pi * L / (4 * K)) * np.sum(d ** 2)
+
+    return float(volume)
+
+
 class EchoNetDataset(Dataset):
     def __init__(self, dataset_path, split="TRAIN"):
         """Initialize a PyTorch dataset given the directory of the dataset"""
@@ -43,7 +86,35 @@ class EchoNetDataset(Dataset):
         
         #Identifies the tracings from the defined tracing dictionary 
         tracings = self.tracings.get(row["FileName"], {})
-        traced_frames = sorted(tracings.keys())  
+        traced_frames = sorted(tracings.keys()) 
+        
+        
+        if len(traced_frames) != 2:
+            raise ValueError(
+                f"Expected 2 annotated frames for {row['FileName']}, "
+                f"but found {len(traced_frames)}: {traced_frames}"
+            )
+
+        # Calculate geometric volume proxy for each annotated frame
+        volume_proxies = {}
+
+        for frame_idx in traced_frames:
+
+            volume_proxies[frame_idx] = calculate_volume_proxy(
+                tracings[frame_idx]
+            )
+
+        # Larger geometry -> ED
+        # Smaller geometry -> ES
+        ed_frame = max(
+            volume_proxies,
+            key=volume_proxies.get
+        )
+
+        es_frame = min(
+            volume_proxies,
+            key=volume_proxies.get
+        ) 
 
         #TODO Load still image/video data on demand rather than at initialization, i.e.
         #only when requested
@@ -57,4 +128,16 @@ class EchoNetDataset(Dataset):
             "num_frames": int(row["NumberOfFrames"]),
             "traced_frames": traced_frames,
             "tracings": tracings,
+            
+            # Inferred ED/ES annotations
+            "ed_frame": ed_frame,
+            "es_frame": es_frame,
+
+            "ed_tracing": tracings[ed_frame],
+            "es_tracing": tracings[es_frame],
+
+            # Geometric volume proxies
+            "volume_proxies_px3": volume_proxies,
+
+            "frame_label_method": "method_of_discs_proxy"
         }
