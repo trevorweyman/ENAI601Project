@@ -68,6 +68,8 @@ class EchoNetDataset(Dataset):
         volume_tracings["FileName"] = volume_tracings["FileName"].str.replace(".avi", "", regex=False)
         volume_tracings = volume_tracings[volume_tracings["FileName"].isin(self.df["FileName"])] 
 
+        self.video_dir = os.path.join(dataset_path, "Videos")
+
         #Define tracings dictionary by file name and traced frame 
         #coresponding to tracing coordinates
         self.tracings = {}
@@ -118,6 +120,23 @@ class EchoNetDataset(Dataset):
 
         #TODO Load still image/video data on demand rather than at initialization, i.e.
         #only when requested
+
+        video_path = os.path.join(
+            self.video_dir, row["FileName"] + ".avi"
+        )
+
+        cap = cv2.VideoCapture(video_path)
+
+        images = {}
+
+        for f in [ed_frame, es_frame]:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+            ret, frame = cap.read()
+
+            if ret:
+                images[f] = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+        cap.release()
         
         #Return all relevant data for the specified sample
         return {
@@ -138,6 +157,9 @@ class EchoNetDataset(Dataset):
 
             # Geometric volume proxies
             "volume_proxies_px3": volume_proxies,
+
+            # Image
+            "images": images,
 
             "frame_label_method": "method_of_discs_proxy"
         }

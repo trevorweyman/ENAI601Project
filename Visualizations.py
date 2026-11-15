@@ -14,6 +14,9 @@ def plot_tracings(sample):
     for ax, f in zip(axes, frames):
         #Extracts the tracing for the current frame from the sample
         t = sample["tracings"][f]
+
+        # trace on actual image
+        ax.imshow(sample["images"][f], cmap="gray")
         
         #Plot the Major Axis in red (First Row)
         ax.plot(t[0, [0, 2]], t[0, [1, 3]], color="tab:red")
