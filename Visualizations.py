@@ -31,6 +31,13 @@ def plot_tracings(sample):
         #Define 112x112 pixel map, y increases downwards to match image convention
         ax.set_xlim(0, 112)
         ax.set_ylim(112, 0)
+        
+        
+        phase = "ED" if f == sample["ed_frame"] else "ES"
+        ax.set_title(
+            f"{phase} | Frame: {f}\n"
+            f"Volume Proxy: {sample['volume_proxies_px3'][f]:.2f} px³"
+        )
 
         #Clean up figure, add title and legend
         ax.set_aspect("equal")
