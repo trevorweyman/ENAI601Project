@@ -1,5 +1,79 @@
 import matplotlib.pyplot as plt
 
+import Preprocessing
+
+def plot_ground_truth_masks(sample):
+    """
+    Display ED and ES echocardiograms alongside their
+    ground-truth binary masks and segmentation overlays.
+    """
+
+    masks = Preprocessing.generate_sample_masks(sample)
+
+    frames = [sample["ed_frame"], sample["es_frame"]]
+
+    fig, axes = plt.subplots(2, 2, figsize=(9, 8))
+
+    for i, frame in enumerate(frames):
+
+        image = sample["images"][frame]
+        mask = masks[frame]
+
+        phase = "ED" if frame == sample["ed_frame"] else "ES"
+
+        # Original echocardiogram
+        axes[i, 0].imshow(image, cmap="gray")
+        axes[i, 0].set_title(f"{phase} - Original Image")
+
+        # Ground-truth binary mask
+        axes[i, 1].imshow(mask, cmap="gray", vmin=0, vmax=1)
+        axes[i, 1].set_title(f"{phase} - Ground Truth Mask")
+
+        for ax in axes[i]:
+            ax.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+
+
+def plot_mask_overlay(sample):
+    """
+    Overlay ground-truth LV masks on original echocardiograms.
+    """
+
+    masks = Preprocessing.generate_sample_masks(sample)
+
+    frames = [sample["ed_frame"], sample["es_frame"]]
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4))
+
+    for ax, frame in zip(axes, frames):
+
+        image = sample["images"][frame]
+        mask = masks[frame]
+
+        phase = "ED" if frame == sample["ed_frame"] else "ES"
+
+        ax.imshow(image, cmap="gray")
+
+        # Display mask boundary
+        ax.contour(
+            mask,
+            levels=[0.5],
+            colors=["red"],
+            linewidths=1.5
+        )
+
+        ax.set_title(f"{phase} - Ground Truth Overlay")
+        ax.axis("off")
+
+    plt.tight_layout()
+    plt.show()
+
+
+
+
 def plot_tracings(sample):
     """For a given sample in the dataset, extracts the coordinates and plots them using 
     MatPlotLib"""
@@ -13,7 +87,8 @@ def plot_tracings(sample):
     #Defines a figure for each frame to plot with seperate axes 
     for ax, f in zip(axes, frames):
         #Extracts the tracing for the current frame from the sample
-        t = sample["tracings"][f]
+        print('hello')
+        t = sample["valid_tracings"][f]
 
         # trace on actual image
         ax.imshow(sample["images"][f], cmap="gray")
