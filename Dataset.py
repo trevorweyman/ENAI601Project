@@ -276,73 +276,164 @@ class EchoNetDataset(Dataset):
                 "larger/smaller geometric volume proxy"
             )
         }
-
-
 class EchoNetSegmentationDataset(Dataset):
     """
-    PyTorch dataset for LV segmentation.
+    Cached PyTorch dataset for LV segmentation.
 
-    Each eligible video contributes two samples:
-        1. ED image and ground-truth mask
-        2. ES image and ground-truth mask
+    Each eligible video contributes:
+        1. ED image and mask
+        2. ES image and mask
+
+    Video decoding and mask generation happen only once
+    during initialization.
+
+    Cached images and masks are stored as uint8 arrays.
     """
 
     def __init__(self, base_dataset):
 
         self.base_dataset = base_dataset
-
         self.samples = []
 
-        for i in range(len(base_dataset)):
+        cached_images = []
+        cached_masks = []
 
-            self.samples.append((i, "ED"))
-            self.samples.append((i, "ES"))
+        print("\nBuilding segmentation cache...", flush=True)
+
+        total_videos = len(base_dataset)
+
+        for i in range(total_videos):
+
+            row = base_dataset.df.iloc[i]
+            filename = row["FileName"]
+
+            valid_tracings = base_dataset.valid_tracings[filename]
+
+            # Calculate volume proxies once per video
+            volume_proxies = {
+                frame: calculate_volume_proxy(tracing)
+                for frame, tracing in valid_tracings.items()
+            }
+
+            # Infer ED and ES
+            ed_frame = max(volume_proxies, key=volume_proxies.get)
+            es_frame = min(volume_proxies, key=volume_proxies.get)
+
+            video_path = os.path.join(
+                base_dataset.video_dir,
+                filename + ".avi"
+            )
+
+            cap = cv2.VideoCapture(video_path)
+
+            if not cap.isOpened():
+                raise RuntimeError(
+                    f"Could not open video: {video_path}"
+                )
+
+            try:
+                for phase, frame_idx in [
+                    ("ED", ed_frame),
+                    ("ES", es_frame)
+                ]:
+
+                    # Decode requested frame
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
+                    ret, frame = cap.read()
+
+                    if not ret:
+                        raise RuntimeError(
+                            f"Could not read frame {frame_idx} "
+                            f"from {filename}"
+                        )
+
+                    # Convert to grayscale
+                    image = cv2.cvtColor(
+                        frame,
+                        cv2.COLOR_BGR2GRAY
+                    )
+
+                    if image.shape != (112, 112):
+                        raise ValueError(
+                            f"Unexpected image shape {image.shape} "
+                            f"for {filename}"
+                        )
+
+                    # Generate ground-truth mask
+                    tracing = valid_tracings[frame_idx]
+
+                    mask = Preprocessing.tracing_to_mask(
+                        tracing,
+                        image_shape=image.shape
+                    )
+
+                    # Store compact uint8 arrays
+                    cached_images.append(image.astype(np.uint8))
+                    cached_masks.append(
+                        (mask > 0).astype(np.uint8)
+                    )
+
+                    # Store sample metadata
+                    self.samples.append({
+                        "filename": filename,
+                        "phase": phase,
+                        "frame": frame_idx
+                    })
+
+            finally:
+                cap.release()
+
+            # Show cache-building progress
+            if (i + 1) % 500 == 0 or (i + 1) == total_videos:
+                print(
+                    f"Cached videos: {i + 1}/{total_videos}",
+                    flush=True
+                )
+
+        # Stack cached arrays
+        self.cached_images = np.stack(cached_images)
+        self.cached_masks = np.stack(cached_masks)
+
+        print("\nCache successfully built!", flush=True)
+        print("Total samples:", len(self.samples))
+        print("Image cache shape:", self.cached_images.shape)
+        print("Mask cache shape:", self.cached_masks.shape)
+
+        cache_size_mb = (
+            self.cached_images.nbytes +
+            self.cached_masks.nbytes
+        ) / (1024 ** 2)
+
+        print(
+            f"Cache memory usage: {cache_size_mb:.2f} MB",
+            flush=True
+        )
 
     def __len__(self):
         return len(self.samples)
 
     def __getitem__(self, index):
 
-        video_index, phase = self.samples[index]
+        # Retrieve directly from memory
+        image = self.cached_images[index]
+        mask = self.cached_masks[index]
 
-        # Retrieve original video sample
-        sample = self.base_dataset[video_index]
-
-        # Identify cardiac frame
-        if phase == "ED":
-            frame = sample["ed_frame"]
-        else:
-            frame = sample["es_frame"]
-
-        # Retrieve image and tracing
-        image = sample["images"][frame]
-
-        tracing = sample["valid_tracings"][frame]
-
-        # Generate ground-truth mask
-        mask = Preprocessing.tracing_to_mask(
-            tracing,
-            image_shape=image.shape
-        )
-
-        # Normalize image
-        image = np.asarray(
-            image, dtype=np.float32
-        ) / 255.0
-
-        # Convert to PyTorch tensors
+        # Convert image to float and normalize
         image = torch.from_numpy(
-            image
+            image.astype(np.float32) / 255.0
         ).unsqueeze(0)
 
+        # Convert mask to float tensor
         mask = torch.from_numpy(
             mask.astype(np.float32)
         ).unsqueeze(0)
 
+        sample_info = self.samples[index]
+
         return {
             "image": image,
             "mask": mask,
-            "filename": sample["filename"],
-            "phase": phase,
-            "frame": frame
+            "filename": sample_info["filename"],
+            "phase": sample_info["phase"],
+            "frame": sample_info["frame"]
         }

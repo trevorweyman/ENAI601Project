@@ -124,10 +124,12 @@ def train_one_epoch(
 
     model.train()
 
+    total_batches = len(train_loader)
+
     running_loss = 0.0
     running_dice = 0.0
 
-    for batch in train_loader:
+    for batch_idx, batch in enumerate(train_loader):
 
         images = batch["image"].to(device)
         masks = batch["mask"].to(device)
@@ -153,8 +155,19 @@ def train_one_epoch(
         running_loss += loss.item()
         running_dice += dice
 
-    epoch_loss = running_loss / len(train_loader)
-    epoch_dice = running_dice / len(train_loader)
+        # Print progress every 10 batches
+        if (batch_idx + 1) % 10 == 0 or (batch_idx + 1) == total_batches:
+
+            print(
+                f"Batch [{batch_idx + 1}/{total_batches}] "
+                f"| Loss: {loss.item():.4f} "
+                f"| Dice: {dice:.4f}",
+                flush=True
+            )
+        
+
+    epoch_loss = running_loss / total_batches
+    epoch_dice = running_dice / total_batches
 
     return epoch_loss, epoch_dice
 
@@ -208,7 +221,8 @@ def train_model(
     learning_rate=1e-3,
     weight_decay=1e-4,
     patience=7,
-    checkpoint_dir="checkpoints"
+    checkpoint_dir="/content/drive/MyDrive/EchoNet/checkpoints",
+    resume=True
 ):
     """
     Complete U-Net training pipeline.
@@ -277,7 +291,28 @@ def train_model(
         "best_unet.pth"
     )
 
-    print("\nStarting U-Net Training")
+    last_checkpoint_path = os.path.join(checkpoint_dir, "last_checkpoint.pth")
+
+    # --------------------------------------------------------
+    # Resume from last checkpoint if available
+    # --------------------------------------------------------
+    if resume and os.path.exists(last_checkpoint_path):
+        print(f"\nResuming training from {last_checkpoint_path}...")
+        checkpoint = torch.load(last_checkpoint_path, map_location=device)
+        
+        model.load_state_dict(checkpoint["model_state_dict"])
+        optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+        scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
+        
+        start_epoch = checkpoint["epoch"]
+        best_val_loss = checkpoint["best_val_loss"]
+        epochs_without_improvement = checkpoint["epochs_without_improvement"]
+        history = checkpoint["history"]
+        
+        print(f"Resumed at Epoch {start_epoch + 1} | Best Val Loss: {best_val_loss:.4f}")
+    else:
+        print("\nStarting U-Net Training from scratch")
+
     print("=" * 60)
 
     # --------------------------------------------------------
@@ -362,6 +397,22 @@ def train_model(
                 "No validation improvement: "
                 f"{epochs_without_improvement}/{patience}"
             )
+        
+        # ----------------------------------------------------
+        # Save latest checkpoint every epoch (for resuming)
+        # ----------------------------------------------------
+        torch.save(
+            {
+                "epoch": epoch + 1,
+                "model_state_dict": model.state_dict(),
+                "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "best_val_loss": best_val_loss,
+                "epochs_without_improvement": epochs_without_improvement,
+                "history": history,
+            },
+            last_checkpoint_path
+        )
 
         # ----------------------------------------------------
         # Early stopping
