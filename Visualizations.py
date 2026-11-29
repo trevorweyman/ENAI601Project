@@ -124,3 +124,285 @@ def plot_tracings(sample):
     #Finalize and display
     plt.tight_layout()
     plt.show()
+
+
+def plot_unet_prediction_comparison(prediction, figsize=(16, 5)):
+    """
+    Visualize one U-Net prediction against its expert GroundTruth.
+
+    Displays:
+        1. Original echocardiogram image.
+        2. Expert GroundTruth mask.
+        3. U-Net predicted mask.
+        4. Overlay of expert and predicted contours.
+
+    Expected prediction dictionary:
+        image
+        ground_truth_mask
+        predicted_mask
+        filename
+        phase
+        frame
+        dice (optional)
+    """
+
+    import numpy as np
+    import matplotlib.pyplot as plt
+
+    if "image" not in prediction:
+        raise ValueError(
+            "Original image is missing. Attach it to the "
+            "prediction dictionary before visualization."
+        )
+
+    image = np.asarray(prediction["image"]).squeeze()
+    ground_truth = np.asarray(
+        prediction["ground_truth_mask"]
+    ).squeeze() > 0.5
+
+    predicted = np.asarray(
+        prediction["predicted_mask"]
+    ).squeeze() > 0.5
+
+    filename = prediction["filename"]
+    phase = prediction["phase"]
+    frame = prediction["frame"]
+
+    dice = prediction.get("dice", None)
+
+    fig, axes = plt.subplots(
+        1, 4,
+        figsize=figsize
+    )
+
+    # Original echocardiogram.
+    axes[0].imshow(image, cmap="gray")
+    axes[0].set_title("Original Image")
+
+    # Expert GroundTruth.
+    axes[1].imshow(image, cmap="gray")
+    axes[1].imshow(
+        ground_truth,
+        cmap="Greens",
+        alpha=0.5
+    )
+    axes[1].set_title("Expert GroundTruth")
+
+    # U-Net prediction.
+    axes[2].imshow(image, cmap="gray")
+    axes[2].imshow(
+        predicted,
+        cmap="Reds",
+        alpha=0.5
+    )
+    axes[2].set_title("U-Net Prediction")
+
+    # Contour comparison.
+    axes[3].imshow(image, cmap="gray")
+
+    if ground_truth.any():
+        axes[3].contour(
+            ground_truth.astype(float),
+            levels=[0.5],
+            colors=["lime"],
+            linewidths=1.5
+        )
+
+    if predicted.any():
+        axes[3].contour(
+            predicted.astype(float),
+            levels=[0.5],
+            colors=["red"],
+            linewidths=1.5
+        )
+
+    axes[3].set_title(
+        "Expert (Green) vs U-Net (Red)"
+    )
+
+    for ax in axes:
+        ax.axis("off")
+
+    title = f"{filename} | {phase} | Frame {frame}"
+
+    if dice is not None:
+        title += f" | Dice: {dice:.4f}"
+
+    fig.suptitle(title, fontsize=13)
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_segmentation_metrics_distribution(segmentation_results):
+    """
+    Plot distributions of Dice, IoU, precision, and recall
+    across the TEST dataset.
+    """
+
+    import matplotlib.pyplot as plt
+
+    metrics = ["dice", "iou", "precision", "recall"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9))
+    axes = axes.flatten()
+
+    for ax, metric in zip(axes, metrics):
+        ax.hist(
+            segmentation_results[metric],
+            bins=30,
+            edgecolor="black",
+            alpha=0.8
+        )
+
+        ax.axvline(
+            segmentation_results[metric].mean(),
+            linestyle="--",
+            label=f"Mean: {segmentation_results[metric].mean():.3f}"
+        )
+
+        ax.set_title(f"{metric.upper()} Distribution")
+        ax.set_xlabel(metric.upper())
+        ax.set_ylabel("Number of samples")
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_volume_scatter(volume_results):
+    """
+    Compare U-Net predicted EDV/ESV proxies against
+    expert GroundTruth mask-derived volume proxies.
+    """
+
+    import matplotlib.pyplot as plt
+
+    comparisons = [
+        ("reference_edv_px3", "predicted_edv_px3", "EDV"),
+        ("reference_esv_px3", "predicted_esv_px3", "ESV")
+    ]
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    for ax, (reference, predicted, title) in zip(
+        axes, comparisons
+    ):
+
+        x = volume_results[reference]
+        y = volume_results[predicted]
+
+        ax.scatter(x, y, alpha=0.4)
+
+        lower = min(x.min(), y.min())
+        upper = max(x.max(), y.max())
+
+        ax.plot(
+            [lower, upper],
+            [lower, upper],
+            linestyle="--",
+            label="Ideal agreement"
+        )
+
+        ax.set_xlabel(f"Expert {title} (px³)")
+        ax.set_ylabel(f"U-Net {title} (px³)")
+        ax.set_title(f"{title}: Predicted vs Expert")
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_volume_error_distribution(volume_results):
+    """
+    Plot the distribution of EDV and ESV errors.
+
+    Error = U-Net prediction - expert reference.
+    """
+
+    import matplotlib.pyplot as plt
+
+    edv_error = (
+        volume_results["predicted_edv_px3"]
+        - volume_results["reference_edv_px3"]
+    )
+
+    esv_error = (
+        volume_results["predicted_esv_px3"]
+        - volume_results["reference_esv_px3"]
+    )
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    for ax, error, title in [
+        (axes[0], edv_error, "EDV"),
+        (axes[1], esv_error, "ESV")
+    ]:
+
+        ax.hist(error, bins=35, edgecolor="black", alpha=0.8)
+
+        ax.axvline(0, linestyle="--", label="Zero error")
+
+        ax.axvline(
+            error.mean(),
+            linestyle="-.",
+            label=f"Mean bias: {error.mean():.1f}"
+        )
+
+        ax.set_title(f"{title} Error Distribution")
+        ax.set_xlabel("Error (px³)")
+        ax.set_ylabel("Number of videos")
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_clinical_ef_comparison(ef_results):
+    """
+    Compare U-Net predicted-mask EF and expert-mask EF
+    against clinical EF.
+    """
+
+    import matplotlib.pyplot as plt
+
+    if ef_results.empty:
+        print("No EF comparison results available.")
+        return
+
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+
+    comparisons = [
+        ("predicted_ef", "U-Net predicted-mask EF"),
+        ("reference_ef", "Expert GroundTruth-mask EF")
+    ]
+
+    for ax, (column, title) in zip(axes, comparisons):
+
+        x = ef_results["clinical_ef"]
+        y = ef_results[column]
+
+        ax.scatter(x, y, alpha=0.4)
+
+        lower = min(x.min(), y.min())
+        upper = max(x.max(), y.max())
+
+        ax.plot(
+            [lower, upper],
+            [lower, upper],
+            linestyle="--",
+            label="Ideal agreement"
+        )
+
+        ax.set_xlabel("Clinical EF (%)")
+        ax.set_ylabel("Estimated EF (%)")
+        ax.set_title(title)
+        ax.legend()
+        ax.grid(alpha=0.2)
+
+    plt.tight_layout()
+    plt.show()
+

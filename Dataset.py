@@ -276,149 +276,110 @@ class EchoNetDataset(Dataset):
                 "larger/smaller geometric volume proxy"
             )
         }
+    def get_clinical_labels(dataset_path):
+        """
+        Load clinical reference values from FileList.csv.
+        """
+
+        import os
+        import pandas as pd
+
+        filelist_path = os.path.join(dataset_path, "FileList.csv")
+
+        df = pd.read_csv(filelist_path)
+
+        df["FileName"] = (
+            df["FileName"].astype(str).str.replace(".avi", "", regex=False)
+        )
+
+        return df[[
+            "FileName",
+            "EF",
+            "EDV",
+            "ESV",
+            "Split"
+        ]]
+
 class EchoNetSegmentationDataset(Dataset):
     """
-    Cached PyTorch dataset for LV segmentation.
-
-    Each eligible video contributes:
-        1. ED image and mask
-        2. ES image and mask
-
-    Video decoding and mask generation happen only once
-    during initialization.
-
-    Cached images and masks are stored as uint8 arrays.
+    Loads preprocessed images and ground-truth masks
+    from the permanent GroundTruth directory.
     """
 
-    def __init__(self, base_dataset):
+    def __init__(self, ground_truth_dir, split="TRAIN"):
 
-        self.base_dataset = base_dataset
-        self.samples = []
+        self.ground_truth_dir = ground_truth_dir
+        self.split = split.upper()
 
-        cached_images = []
-        cached_masks = []
+        self.split_dir = os.path.join(
+            ground_truth_dir,
+            self.split
+        )
 
-        print("\nBuilding segmentation cache...", flush=True)
+        metadata_path = os.path.join(
+            self.split_dir,
+            "metadata.csv"
+        )
 
-        total_videos = len(base_dataset)
-
-        for i in range(total_videos):
-
-            row = base_dataset.df.iloc[i]
-            filename = row["FileName"]
-
-            valid_tracings = base_dataset.valid_tracings[filename]
-
-            # Calculate volume proxies once per video
-            volume_proxies = {
-                frame: calculate_volume_proxy(tracing)
-                for frame, tracing in valid_tracings.items()
-            }
-
-            # Infer ED and ES
-            ed_frame = max(volume_proxies, key=volume_proxies.get)
-            es_frame = min(volume_proxies, key=volume_proxies.get)
-
-            video_path = os.path.join(
-                base_dataset.video_dir,
-                filename + ".avi"
+        if not os.path.exists(metadata_path):
+            raise FileNotFoundError(
+                f"Ground-truth metadata not found: {metadata_path}"
             )
 
-            cap = cv2.VideoCapture(video_path)
+        self.metadata = pd.read_csv(metadata_path)
 
-            if not cap.isOpened():
-                raise RuntimeError(
-                    f"Could not open video: {video_path}"
-                )
+        if self.metadata.empty:
+            raise ValueError(
+                f"No samples found for split {self.split}"
+            )
 
-            try:
-                for phase, frame_idx in [
-                    ("ED", ed_frame),
-                    ("ES", es_frame)
-                ]:
+        # Verify that all referenced files exist
+        for _, row in self.metadata.iterrows():
 
-                    # Decode requested frame
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
-                    ret, frame = cap.read()
+            image_path = os.path.join(
+                ground_truth_dir,
+                row["image_path"]
+            )
 
-                    if not ret:
-                        raise RuntimeError(
-                            f"Could not read frame {frame_idx} "
-                            f"from {filename}"
-                        )
+            mask_path = os.path.join(
+                ground_truth_dir,
+                row["mask_path"]
+            )
 
-                    # Convert to grayscale
-                    image = cv2.cvtColor(
-                        frame,
-                        cv2.COLOR_BGR2GRAY
-                    )
+            if not os.path.exists(image_path):
+                raise FileNotFoundError(image_path)
 
-                    if image.shape != (112, 112):
-                        raise ValueError(
-                            f"Unexpected image shape {image.shape} "
-                            f"for {filename}"
-                        )
-
-                    # Generate ground-truth mask
-                    tracing = valid_tracings[frame_idx]
-
-                    mask = Preprocessing.tracing_to_mask(
-                        tracing,
-                        image_shape=image.shape
-                    )
-
-                    # Store compact uint8 arrays
-                    cached_images.append(image.astype(np.uint8))
-                    cached_masks.append(
-                        (mask > 0).astype(np.uint8)
-                    )
-
-                    # Store sample metadata
-                    self.samples.append({
-                        "filename": filename,
-                        "phase": phase,
-                        "frame": frame_idx
-                    })
-
-            finally:
-                cap.release()
-
-            # Show cache-building progress
-            if (i + 1) % 500 == 0 or (i + 1) == total_videos:
-                print(
-                    f"Cached videos: {i + 1}/{total_videos}",
-                    flush=True
-                )
-
-        # Stack cached arrays
-        self.cached_images = np.stack(cached_images)
-        self.cached_masks = np.stack(cached_masks)
-
-        print("\nCache successfully built!", flush=True)
-        print("Total samples:", len(self.samples))
-        print("Image cache shape:", self.cached_images.shape)
-        print("Mask cache shape:", self.cached_masks.shape)
-
-        cache_size_mb = (
-            self.cached_images.nbytes +
-            self.cached_masks.nbytes
-        ) / (1024 ** 2)
+            if not os.path.exists(mask_path):
+                raise FileNotFoundError(mask_path)
 
         print(
-            f"Cache memory usage: {cache_size_mb:.2f} MB",
+            f"{self.split} dataset loaded: "
+            f"{len(self.metadata)} samples",
             flush=True
         )
 
     def __len__(self):
-        return len(self.samples)
+        return len(self.metadata)
 
     def __getitem__(self, index):
 
-        # Retrieve directly from memory
-        image = self.cached_images[index]
-        mask = self.cached_masks[index]
+        row = self.metadata.iloc[index]
 
-        # Convert image to float and normalize
+        image_path = os.path.join(
+            self.ground_truth_dir,
+            row["image_path"]
+        )
+
+        mask_path = os.path.join(
+            self.ground_truth_dir,
+            row["mask_path"]
+        )
+
+        # Load preprocessed arrays
+        image = np.load(image_path)
+        mask = np.load(mask_path)
+
+        # Convert image to normalized float tensor
         image = torch.from_numpy(
             image.astype(np.float32) / 255.0
         ).unsqueeze(0)
@@ -428,12 +389,10 @@ class EchoNetSegmentationDataset(Dataset):
             mask.astype(np.float32)
         ).unsqueeze(0)
 
-        sample_info = self.samples[index]
-
         return {
             "image": image,
             "mask": mask,
-            "filename": sample_info["filename"],
-            "phase": sample_info["phase"],
-            "frame": sample_info["frame"]
+            "filename": row["filename"],
+            "phase": row["phase"],
+            "frame": int(row["frame"])
         }
