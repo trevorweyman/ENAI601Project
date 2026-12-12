@@ -1,6 +1,11 @@
 # Dataset 
 EchoNet-Dynamic/
 
+.serena/
+venv/
+CLAUDE.md
+GroundTruth/
+
 # Python caches
 __pycache__/
 *.pyc
